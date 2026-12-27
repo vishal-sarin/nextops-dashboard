@@ -80,6 +80,7 @@ jobs:
         with:
           args: >
             -Dsonar.projectKey=nextops-dashboard
+            -Dsonar.organization=vishal-sarin
             -Dsonar.sources=src
             -Dsonar.qualitygate.wait=true
 

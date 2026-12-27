@@ -96,6 +96,8 @@ jobs:
           sshpass -e scp \
             -o StrictHostKeyChecking=accept-new \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            -o PubkeyAuthentication=no \
+            -o PreferredAuthentications=password,keyboard-interactive \
             site.tar.gz "$VM_USER@$VM_HOST:/tmp/nextops-${{ github.run_id }}.tar.gz"
 
       - name: Install nginx and deploy
@@ -104,23 +106,35 @@ jobs:
           VM_HOST: ${{ vars.VM_HOST }}
           VM_USER: ${{ vars.VM_USER }}
           SSHPASS: ${{ secrets.VM_SSH_PASSWORD }}
+          VM_PASSWORD: ${{ secrets.VM_SSH_PASSWORD }}
         run: |
-          sshpass -e ssh \
+          test -n "$VM_PASSWORD" || (echo "VM_SSH_PASSWORD is empty" >&2; exit 1)
+          password_b64="$(printf '%s' "$VM_PASSWORD" | base64 -w0)"
+          cat <<EOF | sshpass -e ssh -T \
             -o StrictHostKeyChecking=accept-new \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
-            "$VM_USER@$VM_HOST" \
-            "set -e
-             sudo -n true || (echo 'The VM SSH user needs passwordless sudo (NOPASSWD) for deployment.' >&2; exit 1)
-             sudo apt-get update
-             sudo DEBIAN_FRONTEND=noninteractive apt-get install -y nginx
-             sudo mkdir -p /var/www/html
-             sudo find /var/www/html -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
-             sudo tar -xzf /tmp/nextops-${{ github.run_id }}.tar.gz -C /var/www/html
-             sudo chown -R www-data:www-data /var/www/html
-             sudo nginx -t
-             sudo systemctl enable nginx
-             sudo systemctl restart nginx
-             rm -f /tmp/nextops-${{ github.run_id }}.tar.gz"
+            -o PubkeyAuthentication=no \
+            -o PreferredAuthentications=password,keyboard-interactive \
+            "$VM_USER@$VM_HOST" bash -s
+          set -e
+          password_b64='$password_b64'
+          password="\$(printf '%s' "\$password_b64" | base64 -d)"
+          run_sudo() {
+            printf '%s\n' "\$password" | sudo -S -p '' "\$@"
+          }
+
+          run_sudo -v
+          run_sudo apt-get update
+          run_sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y nginx
+          run_sudo mkdir -p /var/www/html
+          run_sudo find /var/www/html -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          run_sudo tar -xzf /tmp/nextops-${{ github.run_id }}.tar.gz -C /var/www/html
+          run_sudo chown -R www-data:www-data /var/www/html
+          run_sudo nginx -t
+          run_sudo systemctl enable nginx
+          run_sudo systemctl restart nginx
+          rm -f /tmp/nextops-${{ github.run_id }}.tar.gz
+          EOF
 
       - name: Verify deployment
         if: ${{ github.event.inputs.environment == 'all' || github.event.inputs.environment == matrix.environment }}

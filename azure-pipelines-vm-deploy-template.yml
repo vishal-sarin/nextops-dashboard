@@ -1,32 +1,66 @@
 parameters:
-  - name: sshServiceConnection
+  - name: vmHost
+    type: string
+  - name: vmUser
+    type: string
+  - name: vmPassword
     type: string
 
 steps:
-  - task: CopyFilesOverSSH@0
-    displayName: Copy website to VM
+  - download: none
+  - task: DownloadPipelineArtifact@2
     inputs:
-      sshEndpoint: '${{ parameters.sshServiceConnection }}'
-      sourceFolder: '$(Pipeline.Workspace)/website'
-      contents: '**'
-      targetFolder: '/tmp/nextops-$(Build.BuildId)'
-      cleanTargetFolder: true
+      artifact: website
+      targetPath: '$(Pipeline.Workspace)/website'
 
-  - task: SSH@0
-    displayName: Install nginx and deploy
-    inputs:
-      sshEndpoint: '${{ parameters.sshServiceConnection }}'
-      runOptions: inline
-      inline: |
-        set -e
-        sudo -n true || (echo "The VM SSH user needs passwordless sudo (NOPASSWD) for deployment." >&2; exit 1)
-        sudo apt-get update
-        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y nginx
-        sudo mkdir -p /var/www/html
-        sudo find /var/www/html -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
-        sudo cp -a "/tmp/nextops-$(Build.BuildId)/." /var/www/html/
-        sudo chown -R www-data:www-data /var/www/html
-        sudo nginx -t
-        sudo systemctl enable nginx
-        sudo systemctl restart nginx
-        rm -rf "/tmp/nextops-$(Build.BuildId)"
+  - bash: |
+      set -e
+      sudo apt-get update -qq
+      sudo apt-get install -y sshpass
+      test -n "$VM_HOST" || (echo "VM_HOST is empty" >&2; exit 1)
+      test -n "$VM_USER" || (echo "VM_USER is empty" >&2; exit 1)
+      test -n "$VM_PASSWORD" || (echo "VM_PASSWORD is empty" >&2; exit 1)
+
+      mkdir -p ~/.ssh
+      touch ~/.ssh/known_hosts
+      chmod 600 ~/.ssh/known_hosts
+
+      sshpass -e scp \
+        -o StrictHostKeyChecking=accept-new \
+        -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+        -o PubkeyAuthentication=no \
+        -o PreferredAuthentications=password,keyboard-interactive \
+        "$(Pipeline.Workspace)/website/nextops.tar.gz" \
+        "$VM_USER@$VM_HOST:/tmp/nextops-$(Build.BuildId).tar.gz"
+
+      password_b64="$(printf '%s' "$VM_PASSWORD" | base64 -w0)"
+      cat <<EOF | sshpass -e ssh -T \
+        -o StrictHostKeyChecking=accept-new \
+        -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+        -o PubkeyAuthentication=no \
+        -o PreferredAuthentications=password,keyboard-interactive \
+        "$VM_USER@$VM_HOST" bash -s
+      set -e
+      password_b64='$password_b64'
+      password="\$(printf '%s' "\$password_b64" | base64 -d)"
+      run_sudo() {
+        printf '%s\n' "\$password" | sudo -S -p '' "\$@"
+      }
+      run_sudo -v
+      run_sudo apt-get update
+      run_sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y nginx
+      run_sudo mkdir -p /var/www/html
+      run_sudo find /var/www/html -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+      run_sudo tar -xzf /tmp/nextops-$(Build.BuildId).tar.gz -C /var/www/html
+      run_sudo chown -R www-data:www-data /var/www/html
+      run_sudo nginx -t
+      run_sudo systemctl enable nginx
+      run_sudo systemctl restart nginx
+      rm -f /tmp/nextops-$(Build.BuildId).tar.gz
+      EOF
+    displayName: Copy and deploy with VM password
+    env:
+      VM_HOST: '${{ parameters.vmHost }}'
+      VM_USER: '${{ parameters.vmUser }}'
+      VM_PASSWORD: '${{ parameters.vmPassword }}'
+      SSHPASS: '${{ parameters.vmPassword }}'

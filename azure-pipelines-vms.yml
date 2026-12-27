@@ -1,11 +1,5 @@
 trigger: none
 
-# Run this pipeline manually and select vm-dev, vm-qa, vm-prod, or all.
-# The vm-* SSH service connections must use the VM username and password
-# (Azure DevOps SSH service connections also support private keys).
-pool:
-  vmImage: ubuntu-latest
-
 parameters:
   - name: environment
     displayName: Environment to deploy
@@ -17,10 +11,24 @@ parameters:
       - vm-prod
       - all
 
+pool:
+  vmImage: ubuntu-latest
+
+# Set these as pipeline variables or variable-group variables.
+# VM_*_PASSWORD values should be secret variables.
 variables:
-  vmDevSshServiceConnection: vm-dev
-  vmQaSshServiceConnection: vm-qa
-  vmProdSshServiceConnection: vm-prod
+  vmDevHost: ''
+  vmDevUser: ''
+  vmDevPassword: ''
+  vmQaHost: ''
+  vmQaUser: ''
+  vmQaPassword: ''
+  vmProdHost: ''
+  vmProdUser: ''
+  vmProdPassword: ''
+  vmDevUrl: ''
+  vmQaUrl: ''
+  vmProdUrl: ''
 
 stages:
   - stage: Build
@@ -33,25 +41,76 @@ stages:
               versionSpec: '20.x'
 
           - script: |
+              set -e
               npm ci
               npm run lint
               npm run build
-            displayName: Install, lint, and build
+              tar -C dist -czf "$(Build.ArtifactStagingDirectory)/nextops.tar.gz" .
+            displayName: Install, lint, build, and archive
 
-          - task: CopyFiles@2
+          - task: PublishPipelineArtifact@1
             inputs:
-              SourceFolder: 'dist'
-              Contents: '**'
-              TargetFolder: '$(Build.ArtifactStagingDirectory)/dist'
+              targetPath: '$(Build.ArtifactStagingDirectory)/nextops.tar.gz'
+              artifact: website
 
-          - task: PublishBuildArtifacts@1
-            inputs:
-              PathtoPublish: '$(Build.ArtifactStagingDirectory)/dist'
-              ArtifactName: 'website'
+  - stage: Security
+    displayName: Security scans
+    dependsOn: Build
+    jobs:
+      - job: SonarQube
+        displayName: SonarQube
+        steps:
+          - checkout: self
+          - bash: |
+              set -e
+              if [ -z "$SONAR_HOST_URL" ] || [ -z "$SONAR_TOKEN" ]; then
+                echo "SONAR_HOST_URL and SONAR_TOKEN are required." >&2
+                exit 1
+              fi
+              docker run --rm \
+                -e SONAR_HOST_URL \
+                -e SONAR_TOKEN \
+                -v "$(pwd):/usr/src" \
+                -w /usr/src \
+                sonarsource/sonar-scanner-cli \
+                -Dsonar.projectKey=nextops-dashboard \
+                -Dsonar.projectName=nextops-dashboard \
+                -Dsonar.sources=src
+            env:
+              SONAR_HOST_URL: $(SONAR_HOST_URL)
+              SONAR_TOKEN: $(SONAR_TOKEN)
+
+      - job: Trivy
+        displayName: Trivy
+        steps:
+          - checkout: self
+          - bash: |
+              set -e
+              docker run --rm \
+                -v "$(pwd):/src" \
+                aquasec/trivy:latest fs \
+                --severity CRITICAL,HIGH \
+                --ignore-unfixed \
+                --exit-code 1 \
+                /src
+
+      - job: Snyk
+        displayName: Snyk
+        steps:
+          - checkout: self
+          - bash: |
+              set -e
+              if [ -z "$SNYK_TOKEN" ]; then
+                echo "SNYK_TOKEN is required." >&2
+                exit 1
+              fi
+              npx --yes snyk@latest test --severity-threshold=high --all-projects
+            env:
+              SNYK_TOKEN: $(SNYK_TOKEN)
 
   - stage: DeployDev
     displayName: Deploy vm-dev
-    dependsOn: Build
+    dependsOn: Security
     condition: and(succeeded(), or(eq('${{ parameters.environment }}', 'vm-dev'), eq('${{ parameters.environment }}', 'all')))
     jobs:
       - deployment: DeployVmDev
@@ -62,11 +121,13 @@ stages:
               steps:
                 - template: azure-pipelines-vm-deploy-template.yml
                   parameters:
-                    sshServiceConnection: $(vmDevSshServiceConnection)
+                    vmHost: $(vmDevHost)
+                    vmUser: $(vmDevUser)
+                    vmPassword: $(vmDevPassword)
 
   - stage: DeployQa
     displayName: Deploy vm-qa
-    dependsOn: Build
+    dependsOn: Security
     condition: and(succeeded(), or(eq('${{ parameters.environment }}', 'vm-qa'), eq('${{ parameters.environment }}', 'all')))
     jobs:
       - deployment: DeployVmQa
@@ -77,11 +138,13 @@ stages:
               steps:
                 - template: azure-pipelines-vm-deploy-template.yml
                   parameters:
-                    sshServiceConnection: $(vmQaSshServiceConnection)
+                    vmHost: $(vmQaHost)
+                    vmUser: $(vmQaUser)
+                    vmPassword: $(vmQaPassword)
 
   - stage: DeployProd
     displayName: Deploy vm-prod
-    dependsOn: Build
+    dependsOn: Security
     condition: and(succeeded(), or(eq('${{ parameters.environment }}', 'vm-prod'), eq('${{ parameters.environment }}', 'all')))
     jobs:
       - deployment: DeployVmProd
@@ -92,4 +155,36 @@ stages:
               steps:
                 - template: azure-pipelines-vm-deploy-template.yml
                   parameters:
-                    sshServiceConnection: $(vmProdSshServiceConnection)
+                    vmHost: $(vmProdHost)
+                    vmUser: $(vmProdUser)
+                    vmPassword: $(vmProdPassword)
+
+  - stage: DAST
+    displayName: OWASP ZAP DAST
+    dependsOn:
+      - DeployDev
+      - DeployQa
+      - DeployProd
+    condition: succeededOrFailed()
+    jobs:
+      - job: ZapDev
+        condition: and(succeededOrFailed(), or(eq('${{ parameters.environment }}', 'vm-dev'), eq('${{ parameters.environment }}', 'all')))
+        steps:
+          - bash: docker run --rm -v "$(Pipeline.Workspace):/zap/wrk" ghcr.io/zaproxy/zaproxy:stable zap-baseline.py -t "$(vmDevUrl)" -r zap-dev.html -I
+          - publish: $(Pipeline.Workspace)/zap-dev.html
+            artifact: zap-dev-report
+            condition: always()
+      - job: ZapQa
+        condition: and(succeededOrFailed(), or(eq('${{ parameters.environment }}', 'vm-qa'), eq('${{ parameters.environment }}', 'all')))
+        steps:
+          - bash: docker run --rm -v "$(Pipeline.Workspace):/zap/wrk" ghcr.io/zaproxy/zaproxy:stable zap-baseline.py -t "$(vmQaUrl)" -r zap-qa.html -I
+          - publish: $(Pipeline.Workspace)/zap-qa.html
+            artifact: zap-qa-report
+            condition: always()
+      - job: ZapProd
+        condition: and(succeededOrFailed(), or(eq('${{ parameters.environment }}', 'vm-prod'), eq('${{ parameters.environment }}', 'all')))
+        steps:
+          - bash: docker run --rm -v "$(Pipeline.Workspace):/zap/wrk" ghcr.io/zaproxy/zaproxy:stable zap-baseline.py -t "$(vmProdUrl)" -r zap-prod.html -I
+          - publish: $(Pipeline.Workspace)/zap-prod.html
+            artifact: zap-prod-report
+            condition: always()

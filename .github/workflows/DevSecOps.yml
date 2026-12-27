@@ -308,6 +308,6 @@ jobs:
       - name: OWASP ZAP Baseline Security Scan
         uses: zaproxy/action-baseline@v0.15.0
         with:
-          target: ${{ vars.QA_APP_URL }}
+          target: http://20.198.81.231:80
           fail_action: true
           allow_issue_writing: false

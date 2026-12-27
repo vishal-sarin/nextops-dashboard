@@ -42,12 +42,15 @@ jobs:
           path: site.tar.gz
           if-no-files-found: error
 
+  
   deploy:
     name: Deploy ${{ matrix.environment }}
     needs: build
     runs-on: ubuntu-latest
+
     environment:
       name: ${{ matrix.environment }}
+
     strategy:
       fail-fast: false
       matrix:
@@ -57,66 +60,130 @@ jobs:
           - environment: vm-prod
 
     steps:
-      - uses: actions/download-artifact@v4
-        if: ${{ github.event.inputs.environment == 'all' || github.event.inputs.environment == matrix.environment }}
+      # 1. Download build artifact
+      - name: Download Website Artifact
+        if: ${{ inputs.environment == 'all' || inputs.environment == matrix.environment }}
+        uses: actions/download-artifact@v4
         with:
           name: website
 
-      - name: Validate deployment configuration
-        if: ${{ github.event.inputs.environment == 'all' || github.event.inputs.environment == matrix.environment }}
+      # 2. Validate variables and secrets
+      - name: Validate Deployment Configuration
+        if: ${{ inputs.environment == 'all' || inputs.environment == matrix.environment }}
         env:
           VM_HOST: ${{ vars.VM_HOST }}
           VM_USER: ${{ vars.VM_USER }}
           VM_PASSWORD: ${{ secrets.VM_SSH_PASSWORD }}
         run: |
-          test -n "$VM_HOST" || (echo "Set VM_HOST in the ${{ matrix.environment }} GitHub environment" >&2; exit 1)
-          test -n "$VM_USER" || (echo "Set VM_USER in the ${{ matrix.environment }} GitHub environment" >&2; exit 1)
-          test -n "$VM_PASSWORD" || (echo "Set VM_SSH_PASSWORD in the ${{ matrix.environment }} GitHub environment (or repository)" >&2; exit 1)
+          test -n "$VM_HOST" || { echo "VM_HOST missing"; exit 1; }
+          test -n "$VM_USER" || { echo "VM_USER missing"; exit 1; }
+          test -n "$VM_PASSWORD" || { echo "VM_PASSWORD missing"; exit 1; }
+          test -f site.tar.gz || { echo "Artifact missing"; exit 1; }
 
-      - name: Install nginx and deploy
-        if: ${{ github.event.inputs.environment == 'all' || github.event.inputs.environment == matrix.environment }}
+          echo "Deployment configuration validated."
+
+      # 3. Install SSH tools
+      - name: Install SSHPass
+        if: ${{ inputs.environment == 'all' || inputs.environment == matrix.environment }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y sshpass
+
+      # 4. Transfer build archive to VM
+      - name: Copy Build Artifact to VM
+        if: ${{ inputs.environment == 'all' || inputs.environment == matrix.environment }}
+        env:
+          VM_HOST: ${{ vars.VM_HOST }}
+          VM_USER: ${{ vars.VM_USER }}
+          SSHPASS: ${{ secrets.VM_SSH_PASSWORD }}
+        run: |
+          sshpass -e scp \
+            -o StrictHostKeyChecking=accept-new \
+            -o ConnectTimeout=20 \
+            site.tar.gz \
+            "$VM_USER@$VM_HOST:/tmp/nextops-${{ github.run_id }}.tar.gz"
+
+          echo "Build artifact copied successfully."
+
+      # 5. Install Nginx and deploy
+      - name: Deploy Application on VM
+        if: ${{ inputs.environment == 'all' || inputs.environment == matrix.environment }}
         env:
           VM_HOST: ${{ vars.VM_HOST }}
           VM_USER: ${{ vars.VM_USER }}
           SSHPASS: ${{ secrets.VM_SSH_PASSWORD }}
           VM_PASSWORD: ${{ secrets.VM_SSH_PASSWORD }}
         run: |
-          test -n "$VM_PASSWORD" || (echo "VM_SSH_PASSWORD is empty" >&2; exit 1)
           password_b64="$(printf '%s' "$VM_PASSWORD" | base64 -w0)"
+
           cat <<EOF | sshpass -e ssh -T \
             -o StrictHostKeyChecking=accept-new \
-            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
-            -o PubkeyAuthentication=no \
-            -o PreferredAuthentications=password,keyboard-interactive \
             "$VM_USER@$VM_HOST" bash -s
+
           set -e
+
           password_b64='$password_b64'
           password="\$(printf '%s' "\$password_b64" | base64 -d)"
+
           run_sudo() {
             printf '%s\n' "\$password" | sudo -S -p '' "\$@"
           }
 
+          # Validate sudo access
           run_sudo -v
+
+          # Install Nginx
           run_sudo apt-get update
           run_sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y nginx
+
+          # Prepare web directory
           run_sudo mkdir -p /var/www/html
-          run_sudo find /var/www/html -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
-          run_sudo tar -xzf /tmp/nextops-${{ github.run_id }}.tar.gz -C /var/www/html
+
+          # Remove previous website files
+          run_sudo find /var/www/html \
+            -mindepth 1 -maxdepth 1 \
+            -exec rm -rf -- {} +
+
+          # Extract new application
+          run_sudo tar -xzf \
+            /tmp/nextops-${{ github.run_id }}.tar.gz \
+            -C /var/www/html
+
+          # Set permissions
           run_sudo chown -R www-data:www-data /var/www/html
+          run_sudo chmod -R 755 /var/www/html
+
+          # Validate and restart Nginx
           run_sudo nginx -t
           run_sudo systemctl enable nginx
           run_sudo systemctl restart nginx
+
+          # Remove temporary artifact
           rm -f /tmp/nextops-${{ github.run_id }}.tar.gz
+
+          echo "Application deployment completed."
+
           EOF
 
-      - name: Verify deployment
-        if: ${{ github.event.inputs.environment == 'all' || github.event.inputs.environment == matrix.environment }}
+      # 6. Verify deployment
+      - name: Verify Website
+        if: ${{ inputs.environment == 'all' || inputs.environment == matrix.environment }}
         env:
           VM_HOST: ${{ vars.VM_HOST }}
         run: |
+          echo "Checking website availability..."
+
           for attempt in {1..30}; do
-            if curl --fail --silent --show-error "http://$VM_HOST/" >/dev/null; then exit 0; fi
+            if curl --fail --silent \
+              "http://$VM_HOST/" >/dev/null; then
+
+              echo "Website is accessible!"
+              exit 0
+            fi
+
+            echo "Waiting for Nginx... attempt $attempt"
             sleep 10
           done
-          echo "Deployment did not become healthy" >&2
+
+          echo "Website deployment verification failed."
           exit 1

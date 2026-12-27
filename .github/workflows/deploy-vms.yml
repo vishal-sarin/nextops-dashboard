@@ -56,6 +56,11 @@ jobs:
         env:
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: >
+            -Dsonar.projectKey=nextops-dashboard
+            -Dsonar.projectName=nextops-dashboard
+            -Dsonar.sources=src
 
   trivy:
     name: SCA - Trivy

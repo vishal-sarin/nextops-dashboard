@@ -88,15 +88,15 @@ jobs:
   # ==========================================
 
   trivy:
-    name: SCA - Trivy
+    name: Trivy SCA Scan
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout Code
+      - name: Checkout Source Code
         uses: actions/checkout@v4
 
-      - name: Trivy Dependency Vulnerability Scan
-        uses: aquasecurity/trivy-action@0.28.0
+      - name: Run Trivy Filesystem Scan
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
           scan-ref: .
@@ -105,7 +105,7 @@ jobs:
           ignore-unfixed: true
           exit-code: '1'
           format: table
-
+          
   # ==========================================
   # JOB 4: SCA - SNYK
   # ==========================================

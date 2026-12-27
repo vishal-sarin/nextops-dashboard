@@ -92,6 +92,8 @@ jobs:
 
   trivy:
     name: Trivy SCA Scan
+    needs:
+      - build
     runs-on: ubuntu-latest
 
     steps:
@@ -115,6 +117,8 @@ jobs:
 
   snyk:
     name: SCA - Snyk
+    needs:
+      - build
     runs-on: ubuntu-latest
 
     steps:
@@ -153,8 +157,6 @@ jobs:
     needs:
       - build
       - sonarqube
-      - trivy
-      - snyk
 
     runs-on: ubuntu-latest
 

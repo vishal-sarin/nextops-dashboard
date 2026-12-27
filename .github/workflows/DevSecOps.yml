@@ -294,12 +294,12 @@ jobs:
     needs:
       - deploy
 
-    if: >-
-      ${{
-        always() &&
-        needs.deploy.result == 'success' &&
-        (inputs.environment == 'vm-qa' || inputs.environment == 'all')
-      }}
+    # if: >-
+    #   ${{
+    #     always() &&
+    #     needs.deploy.result == 'success' &&
+    #     (inputs.environment == 'vm-qa' || inputs.environment == 'all')
+    #   }}
 
     runs-on: ubuntu-latest
 

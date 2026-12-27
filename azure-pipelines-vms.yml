@@ -4,6 +4,8 @@ trigger:
       - main
       - master
 
+# The vm-* SSH service connections must use the VM username and password
+# (Azure DevOps SSH service connections also support private keys).
 pool:
   vmImage: ubuntu-latest
 

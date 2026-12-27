@@ -55,40 +55,42 @@ jobs:
       - name: Validate deployment configuration
         env:
           VM_HOST: ${{ vars.VM_HOST }}
-          SSH_PRIVATE_KEY: ${{ secrets.VM_SSH_PRIVATE_KEY }}
-          SSH_KNOWN_HOSTS: ${{ secrets.VM_SSH_KNOWN_HOSTS }}
+          VM_USER: ${{ vars.VM_USER }}
+          VM_PASSWORD: ${{ secrets.VM_SSH_PASSWORD }}
         run: |
           test -n "$VM_HOST" || (echo "Set VM_HOST in the ${{ matrix.environment }} GitHub environment" >&2; exit 1)
-          test -n "$SSH_PRIVATE_KEY" || (echo "Set VM_SSH_PRIVATE_KEY in the ${{ matrix.environment }} GitHub environment (or repository)" >&2; exit 1)
-          test -n "$SSH_KNOWN_HOSTS" || (echo "Set VM_SSH_KNOWN_HOSTS in the ${{ matrix.environment }} GitHub environment (or repository)" >&2; exit 1)
+          test -n "$VM_USER" || (echo "Set VM_USER in the ${{ matrix.environment }} GitHub environment" >&2; exit 1)
+          test -n "$VM_PASSWORD" || (echo "Set VM_SSH_PASSWORD in the ${{ matrix.environment }} GitHub environment (or repository)" >&2; exit 1)
 
-      - name: Configure SSH
+      - name: Configure password SSH
         env:
-          SSH_PRIVATE_KEY: ${{ secrets.VM_SSH_PRIVATE_KEY }}
-          SSH_KNOWN_HOSTS: ${{ secrets.VM_SSH_KNOWN_HOSTS }}
+          VM_HOST: ${{ vars.VM_HOST }}
         run: |
+          sudo apt-get update
+          sudo apt-get install -y sshpass
           mkdir -p ~/.ssh
-          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/vm_key
-          chmod 600 ~/.ssh/vm_key
-          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh-keyscan -H "$VM_HOST" >> ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
 
       - name: Copy archive to VM
         env:
           VM_HOST: ${{ vars.VM_HOST }}
-          VM_USER: ${{ vars.VM_USER || 'azureuser' }}
+          VM_USER: ${{ vars.VM_USER }}
+          SSHPASS: ${{ secrets.VM_SSH_PASSWORD }}
         run: |
-          scp -i ~/.ssh/vm_key -o StrictHostKeyChecking=yes \
+          sshpass -e scp -o StrictHostKeyChecking=yes \
             site.tar.gz "$VM_USER@$VM_HOST:/tmp/nextops-${{ github.run_id }}.tar.gz"
 
       - name: Install nginx and deploy
         env:
           VM_HOST: ${{ vars.VM_HOST }}
-          VM_USER: ${{ vars.VM_USER || 'azureuser' }}
+          VM_USER: ${{ vars.VM_USER }}
+          SSHPASS: ${{ secrets.VM_SSH_PASSWORD }}
         run: |
-          ssh -i ~/.ssh/vm_key -o StrictHostKeyChecking=yes \
+          sshpass -e ssh -o StrictHostKeyChecking=yes \
             "$VM_USER@$VM_HOST" \
             "set -e
+             sudo -n true || (echo 'The VM SSH user needs passwordless sudo (NOPASSWD) for deployment.' >&2; exit 1)
              sudo apt-get update
              sudo DEBIAN_FRONTEND=noninteractive apt-get install -y nginx
              sudo mkdir -p /var/www/html

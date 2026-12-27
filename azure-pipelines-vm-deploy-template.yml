@@ -19,6 +19,7 @@ steps:
       runOptions: inline
       inline: |
         set -e
+        sudo -n true || (echo "The VM SSH user needs passwordless sudo (NOPASSWD) for deployment." >&2; exit 1)
         sudo apt-get update
         sudo DEBIAN_FRONTEND=noninteractive apt-get install -y nginx
         sudo mkdir -p /var/www/html

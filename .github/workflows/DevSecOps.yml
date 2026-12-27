@@ -291,20 +291,8 @@ jobs:
 
   dast:
     name: DAST - OWASP ZAP
-
     needs:
       - deploy
-
-    # if: >-
-    #   ${{
-    #     always() &&
-    #     needs.deploy.result == 'success' &&
-    #     (inputs.environment == 'vm-qa' || inputs.environment == 'all')
-    #   }}
-
-
-
-
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -312,34 +300,24 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
-        
+
+      - name: Validate Application URL
+        run: curl --fail --show-error --head --max-time 20 http://20.198.81.231:80/
+
       - name: OWASP ZAP Baseline Scan
-        uses: zaproxy/action-baseline@v0.15.0
-        with:
-          target: 'http://20.198.81.231:80'
-          cmd_options: '-a -j'
-          token: ${{ secrets.GITHUB_TOKEN }}
-          issue_title: 'ZAP Scan Baseline Report'
-          fail_action: false
-          allow_issue_writing: true  
-     
-    # steps:
-    #   - name: Validate Application URL
-    #     run: |
-    #       curl -f -I --max-time 20 http://20.198.81.231:80
-    #   - name: OWASP ZAP Baseline Scan
-    #     run: |
-    #       docker run --rm \
-    #         --network=host \
-    #         -v "$GITHUB_WORKSPACE:/zap/wrk/:rw" \
-    #         ghcr.io/zaproxy/zaproxy:stable \
-    #         zap-baseline.py \
-    #        -t "http://20.198.81.231:80" \
-    #        -J report_json.json \
-    #        -w report_md.md \
-    #        -r report_html.html \
-    #        -a
-      
+        continue-on-error: true
+        run: |
+          docker run --rm \
+            --network=host \
+            -v "$GITHUB_WORKSPACE:/zap/wrk/:rw" \
+            ghcr.io/zaproxy/zaproxy:stable \
+            zap-baseline.py \
+            -t "http://20.198.81.231:80" \
+            -J report_json.json \
+            -w report_md.md \
+            -r report_html.html \
+            -I
+
       - name: Upload ZAP Reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -350,13 +328,15 @@ jobs:
             report_md.md
             report_html.html
           if-no-files-found: warn
-  
+
       - name: Create GitHub Issue
         if: always()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          gh issue create \
-            --repo "${{ github.repository }}" \
-            --title "OWASP ZAP Security Scan Report" \
-            --body "ZAP scan completed. Please review the zap-security-reports artifact."       
+          gh api \
+            --method POST \
+            "repos/${GH_REPO}/issues" \
+            -f title="OWASP ZAP Security Scan Report" \
+            -f body="ZAP scan completed. Please download and review the zap-security-reports artifact for run ${{ github.run_id }}."

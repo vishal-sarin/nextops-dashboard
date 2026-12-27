@@ -46,7 +46,6 @@ jobs:
     name: Deploy ${{ matrix.environment }}
     needs: build
     runs-on: ubuntu-latest
-    if: ${{ github.event.inputs.environment == 'all' || github.event.inputs.environment == matrix.environment }}
     environment:
       name: ${{ matrix.environment }}
     strategy:
@@ -59,10 +58,12 @@ jobs:
 
     steps:
       - uses: actions/download-artifact@v4
+        if: ${{ github.event.inputs.environment == 'all' || github.event.inputs.environment == matrix.environment }}
         with:
           name: website
 
       - name: Validate deployment configuration
+        if: ${{ github.event.inputs.environment == 'all' || github.event.inputs.environment == matrix.environment }}
         env:
           VM_HOST: ${{ vars.VM_HOST }}
           VM_USER: ${{ vars.VM_USER }}
@@ -73,6 +74,7 @@ jobs:
           test -n "$VM_PASSWORD" || (echo "Set VM_SSH_PASSWORD in the ${{ matrix.environment }} GitHub environment (or repository)" >&2; exit 1)
 
       - name: Configure password SSH
+        if: ${{ github.event.inputs.environment == 'all' || github.event.inputs.environment == matrix.environment }}
         env:
           VM_HOST: ${{ vars.VM_HOST }}
         run: |
@@ -83,6 +85,7 @@ jobs:
           chmod 600 ~/.ssh/known_hosts
 
       - name: Copy archive to VM
+        if: ${{ github.event.inputs.environment == 'all' || github.event.inputs.environment == matrix.environment }}
         env:
           VM_HOST: ${{ vars.VM_HOST }}
           VM_USER: ${{ vars.VM_USER }}
@@ -92,6 +95,7 @@ jobs:
             site.tar.gz "$VM_USER@$VM_HOST:/tmp/nextops-${{ github.run_id }}.tar.gz"
 
       - name: Install nginx and deploy
+        if: ${{ github.event.inputs.environment == 'all' || github.event.inputs.environment == matrix.environment }}
         env:
           VM_HOST: ${{ vars.VM_HOST }}
           VM_USER: ${{ vars.VM_USER }}
@@ -113,6 +117,7 @@ jobs:
              rm -f /tmp/nextops-${{ github.run_id }}.tar.gz"
 
       - name: Verify deployment
+        if: ${{ github.event.inputs.environment == 'all' || github.event.inputs.environment == matrix.environment }}
         env:
           VM_HOST: ${{ vars.VM_HOST }}
         run: |

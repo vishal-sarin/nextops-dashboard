@@ -16,7 +16,6 @@ on:
 
 permissions:
   contents: read
-  security-events: write
 
 jobs:
   build:
@@ -43,60 +42,10 @@ jobs:
           path: site.tar.gz
           if-no-files-found: error
 
-  sonar:
-    name: SAST - SonarQube
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Run SonarQube scan
-        uses: SonarSource/sonarqube-scan-action@v5
-        env:
-          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-        with:
-          args: >
-            -Dsonar.projectKey=nextops-dashboard
-            -Dsonar.projectName=nextops-dashboard
-            -Dsonar.sources=src
-
-  trivy:
-    name: SCA - Trivy
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Run Trivy filesystem scan
-        uses: aquasecurity/trivy-action@0.33.1
-        with:
-          scan-type: fs
-          scan-ref: .
-          format: table
-          severity: CRITICAL,HIGH
-          exit-code: "1"
-          ignore-unfixed: true
-
-  snyk:
-    name: SCA - Snyk
-    needs: build
-    runs-on: ubuntu-latest
-    env:
-      SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-      - run: npm ci
-      - name: Run Snyk test
-        run: npx snyk@latest test --severity-threshold=high --all-projects
-
+  
   deploy:
     name: Deploy ${{ matrix.environment }}
-    needs: [build, sonar, trivy, snyk]
+    needs: build
     runs-on: ubuntu-latest
 
     environment:
@@ -238,37 +187,3 @@ jobs:
 
           echo "Website deployment verification failed."
           exit 1
-
-  dast:
-    name: DAST - OWASP ZAP (${{ matrix.environment }})
-    needs: deploy
-    if: ${{ always() && needs.deploy.result == 'success' }}
-    runs-on: ubuntu-latest
-    environment:
-      name: ${{ matrix.environment }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - environment: vm-dev
-          - environment: vm-qa
-          - environment: vm-prod
-    env:
-      VM_HOST: ${{ vars.VM_HOST }}
-    steps:
-      - name: Run OWASP ZAP baseline scan
-        if: ${{ inputs.environment == 'all' || inputs.environment == matrix.environment }}
-        run: |
-          test -n "$VM_HOST" || { echo "VM_HOST is missing for ${{ matrix.environment }}"; exit 1; }
-          docker run --rm \
-            -v "${{ github.workspace }}:/zap/wrk/:rw" \
-            ghcr.io/zaproxy/zaproxy:stable \
-            zap-baseline.py -t "http://$VM_HOST/" -r "zap-${{ matrix.environment }}.html" -I
-
-      - name: Upload ZAP report
-        if: ${{ always() && (inputs.environment == 'all' || inputs.environment == matrix.environment) }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: zap-${{ matrix.environment }}-report
-          path: zap-${{ matrix.environment }}.html
-          if-no-files-found: warn

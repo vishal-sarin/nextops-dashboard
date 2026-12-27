@@ -64,6 +64,8 @@ jobs:
 
   sonarqube:
     name: SAST - SonarQube
+    needs:
+      - build
     runs-on: ubuntu-latest
 
     steps:

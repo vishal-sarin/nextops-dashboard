@@ -242,7 +242,7 @@ jobs:
   dast:
     name: DAST - OWASP ZAP (${{ matrix.environment }})
     needs: deploy
-    if: ${{ always() && needs.deploy.result == 'success' && (inputs.environment == 'all' || inputs.environment == matrix.environment) }}
+    if: ${{ always() && needs.deploy.result == 'success' }}
     runs-on: ubuntu-latest
     environment:
       name: ${{ matrix.environment }}
@@ -257,6 +257,7 @@ jobs:
       VM_HOST: ${{ vars.VM_HOST }}
     steps:
       - name: Run OWASP ZAP baseline scan
+        if: ${{ inputs.environment == 'all' || inputs.environment == matrix.environment }}
         run: |
           test -n "$VM_HOST" || { echo "VM_HOST is missing for ${{ matrix.environment }}"; exit 1; }
           docker run --rm \
@@ -265,7 +266,7 @@ jobs:
             zap-baseline.py -t "http://$VM_HOST/" -r "zap-${{ matrix.environment }}.html" -I
 
       - name: Upload ZAP report
-        if: always()
+        if: ${{ always() && (inputs.environment == 'all' || inputs.environment == matrix.environment) }}
         uses: actions/upload-artifact@v4
         with:
           name: zap-${{ matrix.environment }}-report

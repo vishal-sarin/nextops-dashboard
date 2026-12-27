@@ -1,13 +1,21 @@
-trigger:
-  branches:
-    include:
-      - main
-      - master
+trigger: none
 
+# Run this pipeline manually and select vm-dev, vm-qa, vm-prod, or all.
 # The vm-* SSH service connections must use the VM username and password
 # (Azure DevOps SSH service connections also support private keys).
 pool:
   vmImage: ubuntu-latest
+
+parameters:
+  - name: environment
+    displayName: Environment to deploy
+    type: string
+    default: vm-dev
+    values:
+      - vm-dev
+      - vm-qa
+      - vm-prod
+      - all
 
 variables:
   vmDevSshServiceConnection: vm-dev
@@ -44,6 +52,7 @@ stages:
   - stage: DeployDev
     displayName: Deploy vm-dev
     dependsOn: Build
+    condition: and(succeeded(), or(eq('${{ parameters.environment }}', 'vm-dev'), eq('${{ parameters.environment }}', 'all')))
     jobs:
       - deployment: DeployVmDev
         environment: vm-dev
@@ -57,7 +66,8 @@ stages:
 
   - stage: DeployQa
     displayName: Deploy vm-qa
-    dependsOn: DeployDev
+    dependsOn: Build
+    condition: and(succeeded(), or(eq('${{ parameters.environment }}', 'vm-qa'), eq('${{ parameters.environment }}', 'all')))
     jobs:
       - deployment: DeployVmQa
         environment: vm-qa
@@ -71,7 +81,8 @@ stages:
 
   - stage: DeployProd
     displayName: Deploy vm-prod
-    dependsOn: DeployQa
+    dependsOn: Build
+    condition: and(succeeded(), or(eq('${{ parameters.environment }}', 'vm-prod'), eq('${{ parameters.environment }}', 'all')))
     jobs:
       - deployment: DeployVmProd
         environment: vm-prod

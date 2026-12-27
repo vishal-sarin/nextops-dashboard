@@ -1,9 +1,18 @@
 name: Deploy Vite app to VMs
 
 on:
-  push:
-    branches: ["main", "master"]
   workflow_dispatch:
+    inputs:
+      environment:
+        description: "Environment to deploy"
+        required: true
+        type: choice
+        default: vm-dev
+        options:
+          - vm-dev
+          - vm-qa
+          - vm-prod
+          - all
 
 permissions:
   contents: read
@@ -37,6 +46,7 @@ jobs:
     name: Deploy ${{ matrix.environment }}
     needs: build
     runs-on: ubuntu-latest
+    if: ${{ github.event.inputs.environment == 'all' || github.event.inputs.environment == matrix.environment }}
     environment:
       name: ${{ matrix.environment }}
     strategy:

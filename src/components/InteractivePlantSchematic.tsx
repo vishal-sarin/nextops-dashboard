@@ -478,7 +478,7 @@ export const InteractivePlantSchematic: React.FC<InteractivePlantSchematicProps>
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `NextOps_SCADA_Shift_Log_${Date.now()}.csv`);
+    link.setAttribute('download', 'NextOps_SCADA_Shift_Log.csv');
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);

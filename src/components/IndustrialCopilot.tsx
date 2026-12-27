@@ -256,7 +256,9 @@ export const IndustrialCopilot: React.FC<IndustrialCopilotProps> = ({
       try {
         const parsed = JSON.parse(saved);
         if (parsed.width && parsed.height) return parsed;
-      } catch {}
+      } catch {
+        // Ignore invalid saved dimensions and use defaults.
+      }
     }
     return { width: 440, height: 640 };
   });
@@ -407,6 +409,7 @@ export const IndustrialCopilot: React.FC<IndustrialCopilotProps> = ({
 
   const chatScrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const messageIdCounter = useRef(0);
 
   const scrollToBottom = () => {
     if (chatScrollRef.current) {
@@ -433,7 +436,8 @@ export const IndustrialCopilot: React.FC<IndustrialCopilotProps> = ({
     const text = (textToSend || inputMessage).trim();
     if (!text || isThinking) return;
 
-    const userMsgId = `msg-user-${Date.now()}`;
+    messageIdCounter.current += 1;
+    const userMsgId = `msg-user-${messageIdCounter.current}`;
     const userMessage: ChatMessage = {
       id: userMsgId,
       sender: 'user',
@@ -441,7 +445,8 @@ export const IndustrialCopilot: React.FC<IndustrialCopilotProps> = ({
       content: text
     };
 
-    const assistantMsgId = `msg-ast-${Date.now()}`;
+    messageIdCounter.current += 1;
+    const assistantMsgId = `msg-ast-${messageIdCounter.current}`;
     const initialAssistantMsg: ChatMessage = {
       id: assistantMsgId,
       sender: 'assistant',
@@ -484,6 +489,8 @@ export const IndustrialCopilot: React.FC<IndustrialCopilotProps> = ({
       const reader = res.body.getReader();
       const decoder = new TextDecoder('utf-8');
       let buffer = '';
+      // These locals are updated while consuming an asynchronous SSE stream.
+      /* eslint-disable react-hooks/immutability -- SSE callbacks update stream-local state. */
       let accumulatedText = '';
       let executedTools: ToolCall[] = [];
       let focusComponentId: string | null = null;
@@ -546,6 +553,7 @@ export const IndustrialCopilot: React.FC<IndustrialCopilotProps> = ({
           }
         }
       }
+      /* eslint-enable react-hooks/immutability */
 
       // If streaming response was empty, fall back to synchronous endpoint
       if (!accumulatedText.trim()) {

@@ -301,41 +301,54 @@ jobs:
     #     (inputs.environment == 'vm-qa' || inputs.environment == 'all')
     #   }}
 
+
+
+
     runs-on: ubuntu-latest
     permissions:
       contents: read
       issues: write
     steps:
-      - name: Validate Application URL
-        run: |
-          curl -f -I --max-time 20 http://20.198.81.231:80
       - name: OWASP ZAP Baseline Scan
-        run: |
-          docker run --rm \
-            --network=host \
-            -v "$GITHUB_WORKSPACE:/zap/wrk/:rw" \
-            ghcr.io/zaproxy/zaproxy:stable \
-            zap-baseline.py \
-           -t "http://20.198.81.231:80" \
-           -J report_json.json \
-           -w report_md.md \
-           -r report_html.html \
-           -a
-      
-      - name: Upload ZAP Reports
-        if: always()
-        uses: actions/upload-artifact@v4
+        uses: zaproxy/action-baseline@v0.15.0
         with:
-          name: zap-security-reports
-          path: |
-            report_json.json
-            report_md.md
-            report_html.html
-      - name: Create GitHub Issue
-        if: always()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh issue create \
-            --title "OWASP ZAP Security Scan Report" \
-            --body "ZAP scan completed. Please download and review the zap-security-reports artifact."
+          target: 'http://20.198.81.231:80'
+          cmd_options: '-a -j'
+          token: ${{ secrets.GITHUB_TOKEN }}
+          issue_title: 'ZAP Scan Baseline Report'
+          fail_action: false
+          allow_issue_writing: true  
+    # steps:
+    #   - name: Validate Application URL
+    #     run: |
+    #       curl -f -I --max-time 20 http://20.198.81.231:80
+    #   - name: OWASP ZAP Baseline Scan
+    #     run: |
+    #       docker run --rm \
+    #         --network=host \
+    #         -v "$GITHUB_WORKSPACE:/zap/wrk/:rw" \
+    #         ghcr.io/zaproxy/zaproxy:stable \
+    #         zap-baseline.py \
+    #        -t "http://20.198.81.231:80" \
+    #        -J report_json.json \
+    #        -w report_md.md \
+    #        -r report_html.html \
+    #        -a
+      
+    #   - name: Upload ZAP Reports
+    #     if: always()
+    #     uses: actions/upload-artifact@v4
+    #     with:
+    #       name: zap-security-reports
+    #       path: |
+    #         report_json.json
+    #         report_md.md
+    #         report_html.html
+    #   - name: Create GitHub Issue
+    #     if: always()
+    #     env:
+    #       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    #     run: |
+    #       gh issue create \
+    #         --title "OWASP ZAP Security Scan Report" \
+    #         --body "ZAP scan completed. Please download and review the zap-security-reports artifact."

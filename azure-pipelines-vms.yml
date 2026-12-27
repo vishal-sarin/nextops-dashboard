@@ -1,0 +1,82 @@
+trigger:
+  branches:
+    include:
+      - main
+      - master
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  vmDevSshServiceConnection: vm-dev
+  vmQaSshServiceConnection: vm-qa
+  vmProdSshServiceConnection: vm-prod
+
+stages:
+  - stage: Build
+    displayName: Build
+    jobs:
+      - job: Build
+        steps:
+          - task: NodeTool@0
+            inputs:
+              versionSpec: '20.x'
+
+          - script: |
+              npm ci
+              npm run lint
+              npm run build
+            displayName: Install, lint, and build
+
+          - task: CopyFiles@2
+            inputs:
+              SourceFolder: 'dist'
+              Contents: '**'
+              TargetFolder: '$(Build.ArtifactStagingDirectory)/dist'
+
+          - task: PublishBuildArtifacts@1
+            inputs:
+              PathtoPublish: '$(Build.ArtifactStagingDirectory)/dist'
+              ArtifactName: 'website'
+
+  - stage: DeployDev
+    displayName: Deploy vm-dev
+    dependsOn: Build
+    jobs:
+      - deployment: DeployVmDev
+        environment: vm-dev
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - template: azure-pipelines-vm-deploy-template.yml
+                  parameters:
+                    sshServiceConnection: $(vmDevSshServiceConnection)
+
+  - stage: DeployQa
+    displayName: Deploy vm-qa
+    dependsOn: DeployDev
+    jobs:
+      - deployment: DeployVmQa
+        environment: vm-qa
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - template: azure-pipelines-vm-deploy-template.yml
+                  parameters:
+                    sshServiceConnection: $(vmQaSshServiceConnection)
+
+  - stage: DeployProd
+    displayName: Deploy vm-prod
+    dependsOn: DeployQa
+    jobs:
+      - deployment: DeployVmProd
+        environment: vm-prod
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - template: azure-pipelines-vm-deploy-template.yml
+                  parameters:
+                    sshServiceConnection: $(vmProdSshServiceConnection)

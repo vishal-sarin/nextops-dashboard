@@ -1,0 +1,112 @@
+name: Deploy Vite app to VMs
+
+on:
+  push:
+    branches: ["main", "master"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+
+      - name: Create deployment archive
+        run: tar -C dist -czf site.tar.gz .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: website
+          path: site.tar.gz
+          if-no-files-found: error
+
+  deploy:
+    name: Deploy ${{ matrix.environment }}
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ matrix.environment }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - environment: vm-dev
+          - environment: vm-qa
+          - environment: vm-prod
+
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: website
+
+      - name: Validate deployment configuration
+        env:
+          VM_HOST: ${{ vars.VM_HOST }}
+          SSH_PRIVATE_KEY: ${{ secrets.VM_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.VM_SSH_KNOWN_HOSTS }}
+        run: |
+          test -n "$VM_HOST" || (echo "Set VM_HOST in the ${{ matrix.environment }} GitHub environment" >&2; exit 1)
+          test -n "$SSH_PRIVATE_KEY" || (echo "Set VM_SSH_PRIVATE_KEY in the ${{ matrix.environment }} GitHub environment (or repository)" >&2; exit 1)
+          test -n "$SSH_KNOWN_HOSTS" || (echo "Set VM_SSH_KNOWN_HOSTS in the ${{ matrix.environment }} GitHub environment (or repository)" >&2; exit 1)
+
+      - name: Configure SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.VM_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.VM_SSH_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/vm_key
+          chmod 600 ~/.ssh/vm_key
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Copy archive to VM
+        env:
+          VM_HOST: ${{ vars.VM_HOST }}
+          VM_USER: ${{ vars.VM_USER || 'azureuser' }}
+        run: |
+          scp -i ~/.ssh/vm_key -o StrictHostKeyChecking=yes \
+            site.tar.gz "$VM_USER@$VM_HOST:/tmp/nextops-${{ github.run_id }}.tar.gz"
+
+      - name: Install nginx and deploy
+        env:
+          VM_HOST: ${{ vars.VM_HOST }}
+          VM_USER: ${{ vars.VM_USER || 'azureuser' }}
+        run: |
+          ssh -i ~/.ssh/vm_key -o StrictHostKeyChecking=yes \
+            "$VM_USER@$VM_HOST" \
+            "set -e
+             sudo apt-get update
+             sudo DEBIAN_FRONTEND=noninteractive apt-get install -y nginx
+             sudo mkdir -p /var/www/html
+             sudo find /var/www/html -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+             sudo tar -xzf /tmp/nextops-${{ github.run_id }}.tar.gz -C /var/www/html
+             sudo chown -R www-data:www-data /var/www/html
+             sudo nginx -t
+             sudo systemctl enable nginx
+             sudo systemctl restart nginx
+             rm -f /tmp/nextops-${{ github.run_id }}.tar.gz"
+
+      - name: Verify deployment
+        env:
+          VM_HOST: ${{ vars.VM_HOST }}
+        run: |
+          for attempt in {1..30}; do
+            if curl --fail --silent --show-error "http://$VM_HOST/" >/dev/null; then exit 0; fi
+            sleep 10
+          done
+          echo "Deployment did not become healthy" >&2
+          exit 1

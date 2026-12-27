@@ -73,33 +73,6 @@ jobs:
           test -n "$VM_USER" || (echo "Set VM_USER in the ${{ matrix.environment }} GitHub environment" >&2; exit 1)
           test -n "$VM_PASSWORD" || (echo "Set VM_SSH_PASSWORD in the ${{ matrix.environment }} GitHub environment (or repository)" >&2; exit 1)
 
-      - name: Configure password SSH
-        if: ${{ github.event.inputs.environment == 'all' || github.event.inputs.environment == matrix.environment }}
-        env:
-          VM_HOST: ${{ vars.VM_HOST }}
-        run: |
-          test -n "$VM_HOST" || (echo "VM_HOST is empty" >&2; exit 1)
-          sudo apt-get update -qq
-          sudo apt-get install -y sshpass
-          mkdir -p ~/.ssh
-          touch ~/.ssh/known_hosts
-          chmod 600 ~/.ssh/known_hosts
-          echo "Password SSH configured for $VM_HOST"
-
-      - name: Copy archive to VM
-        if: ${{ github.event.inputs.environment == 'all' || github.event.inputs.environment == matrix.environment }}
-        env:
-          VM_HOST: ${{ vars.VM_HOST }}
-          VM_USER: ${{ vars.VM_USER }}
-          SSHPASS: ${{ secrets.VM_SSH_PASSWORD }}
-        run: |
-          sshpass -e scp \
-            -o StrictHostKeyChecking=accept-new \
-            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
-            -o PubkeyAuthentication=no \
-            -o PreferredAuthentications=password,keyboard-interactive \
-            site.tar.gz "$VM_USER@$VM_HOST:/tmp/nextops-${{ github.run_id }}.tar.gz"
-
       - name: Install nginx and deploy
         if: ${{ github.event.inputs.environment == 'all' || github.event.inputs.environment == matrix.environment }}
         env:

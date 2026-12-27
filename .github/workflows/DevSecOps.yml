@@ -344,11 +344,4 @@ jobs:
     #         report_json.json
     #         report_md.md
     #         report_html.html
-      - name: Create GitHub Issue
-        if: always()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh issue create \
-            --title "OWASP ZAP Security Scan Report" \
-            --body "ZAP scan completed. Please download and review the zap-security-reports artifact."
+ 

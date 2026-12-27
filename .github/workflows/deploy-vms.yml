@@ -78,11 +78,13 @@ jobs:
         env:
           VM_HOST: ${{ vars.VM_HOST }}
         run: |
-          sudo apt-get update
+          test -n "$VM_HOST" || (echo "VM_HOST is empty" >&2; exit 1)
+          sudo apt-get update -qq
           sudo apt-get install -y sshpass
           mkdir -p ~/.ssh
-          ssh-keyscan -H "$VM_HOST" >> ~/.ssh/known_hosts
+          touch ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
+          echo "Password SSH configured for $VM_HOST"
 
       - name: Copy archive to VM
         if: ${{ github.event.inputs.environment == 'all' || github.event.inputs.environment == matrix.environment }}
@@ -91,7 +93,9 @@ jobs:
           VM_USER: ${{ vars.VM_USER }}
           SSHPASS: ${{ secrets.VM_SSH_PASSWORD }}
         run: |
-          sshpass -e scp -o StrictHostKeyChecking=yes \
+          sshpass -e scp \
+            -o StrictHostKeyChecking=accept-new \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
             site.tar.gz "$VM_USER@$VM_HOST:/tmp/nextops-${{ github.run_id }}.tar.gz"
 
       - name: Install nginx and deploy
@@ -101,7 +105,9 @@ jobs:
           VM_USER: ${{ vars.VM_USER }}
           SSHPASS: ${{ secrets.VM_SSH_PASSWORD }}
         run: |
-          sshpass -e ssh -o StrictHostKeyChecking=yes \
+          sshpass -e ssh \
+            -o StrictHostKeyChecking=accept-new \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
             "$VM_USER@$VM_HOST" \
             "set -e
              sudo -n true || (echo 'The VM SSH user needs passwordless sudo (NOPASSWD) for deployment.' >&2; exit 1)
